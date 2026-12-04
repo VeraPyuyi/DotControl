@@ -60,7 +60,10 @@ def app_info(path, name, binary, identifier):
         'NSInputMonitoringUsageDescription': 'Detect human activity without reading key contents.'}))
 
 def build(go, target, arch, output, package, gui=False):
-    env = dict(os.environ, GOOS=target, GOARCH=arch, CGO_ENABLED='0')
+    # macOS needs cgo so the activity helper can be spawned as its own TCC
+    # responsible process (responsibility_spawnattrs_setdisclaim).
+    cgo = '1' if target == 'darwin' else '0'
+    env = dict(os.environ, GOOS=target, GOARCH=arch, CGO_ENABLED=cgo)
     ld = '-s -w' + (' -H=windowsgui' if gui and target == 'windows' else '')
     run(go, 'build', '-trimpath', '-buildvcs=false', '-ldflags', ld, '-o', output, package, env=env)
 

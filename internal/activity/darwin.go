@@ -7,8 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"os/exec"
 
 	"github.com/dotcontrol/dotcontrol/internal/model"
 )
@@ -22,23 +20,28 @@ func Start(ctx context.Context, helper string) (*Monitor, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	m.close = cancel
-	cmd := exec.CommandContext(ctx, helper)
-	cmd.Stderr = io.Discard
-	stdout, err := cmd.StdoutPipe()
+	// TCC attributes Input Monitoring to the responsible process. A plain
+	// child of the background agent would be judged by the agent binary, so
+	// the helper is spawned as its own responsible process when supported.
+	proc, stdout, err := spawnHelper(helper)
 	if err != nil {
 		cancel()
 		return m, err
 	}
-	if err = cmd.Start(); err != nil {
-		cancel()
-		return m, err
-	}
+	exited := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = proc.Kill()
+		case <-exited:
+		}
+	}()
 	m.helperFailed = false
 	done := make(chan struct{})
 	m.close = func() { cancel(); <-done }
 	go func() {
 		defer close(done)
-		defer cmd.Wait()
+		defer func() { _ = stdout.Close(); _, _ = proc.Wait(); close(exited) }()
 		defer m.markHelperFailed()
 		s := bufio.NewScanner(stdout)
 		s.Buffer(make([]byte, 4096), 8192)
